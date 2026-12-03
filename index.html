@@ -472,17 +472,6 @@
       loadSavedHistoryFromStorage();
     }
 
-    // Desenha todos os pontos salvos (Parada #1, #2, #3...) no mapa
-    function rebuildRouteOnMap() {
-      if (!map || !historyMarkersLayer) return;
-      historyMarkersLayer.clearLayers();
-
-      if (capturedPoints.length === 0) return;
-
-      // capturedPoints[0] é o mais recente; os demais são as paradas anteriores em ordem cronológica reversa
-      capturedPoints.forEach((pt, idx) => {
-        if (idx === 0) return; // O ponto mais recente usa o marcador azul principal
-
     // Desenha todos os pontos salvos (3, 10, 20+ acessos) como pontos simples conectados no mapa, sem balões de texto
     function rebuildRouteOnMap() {
       if (!map || !historyMarkersLayer) return;
