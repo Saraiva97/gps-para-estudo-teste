@@ -1,0 +1,977 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rastreador GPS Educativo - Execução em 5 Fases</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Fonte Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Leaflet CSS e JS (OpenStreetMap) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+
+  <!-- Ícones Lucide -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+    }
+
+    /* Animação de pulso suave para etapa ativa */
+    @keyframes pulseRing {
+      0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(79, 70, 229, 0.5); }
+      70% { transform: scale(1); box-shadow: 0 0 0 8px rgba(79, 70, 229, 0); }
+      100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(79, 70, 229, 0); }
+    }
+
+    .step-active-ring {
+      animation: pulseRing 1.6s infinite;
+    }
+
+    /* Garante que o mapa ocupe toda a altura do container */
+    #map {
+      width: 100%;
+      height: 100%;
+      min-height: 460px;
+      z-index: 10;
+    }
+
+    /* Barra de rolagem discreta */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
+
+  <!-- Cabeçalho Superior -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-600 to-blue-600 text-white flex items-center justify-center shadow-md shadow-indigo-200">
+          <i data-lucide="radar" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <h1 class="text-base font-bold text-slate-900 leading-tight">Laboratório de Rastreabilidade Web</h1>
+          <p class="text-xs text-slate-500">Acompanhe em tempo real as 5 fases da API de Geolocalização no OpenStreetMap</p>
+        </div>
+      </div>
+
+      <!-- Navegação de Abas -->
+      <div class="flex items-center bg-slate-100 p-1 rounded-xl text-xs font-semibold">
+        <button id="tabAppBtn" onclick="switchMainTab('app')" class="px-3.5 py-1.5 rounded-lg bg-white text-indigo-700 shadow-sm transition-all flex items-center gap-1.5">
+          <i data-lucide="activity" class="w-3.5 h-3.5"></i>
+          Execução & Mapa
+        </button>
+        <button id="tabTheoryBtn" onclick="switchMainTab('theory')" class="px-3.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition-all flex items-center gap-1.5">
+          <i data-lucide="book-open" class="w-3.5 h-3.5"></i>
+          Guia Didático (O que é API?)
+        </button>
+      </div>
+
+      <!-- Indicador de Ambiente -->
+      <div class="flex items-center gap-2">
+        <span id="envBadge" class="text-xs px-3 py-1 rounded-full font-medium bg-emerald-100 text-emerald-800 flex items-center gap-1.5">
+          <i data-lucide="shield-check" class="w-3.5 h-3.5"></i>
+          Contexto Seguro
+        </span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Aviso automático caso o arquivo tenha sido aberto via duplo clique (file://) -->
+  <div id="fileProtocolWarning" class="hidden bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-3 text-xs">
+    <div class="max-w-7xl mx-auto flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+      <div class="flex items-start gap-2.5">
+        <i data-lucide="alert-triangle" class="w-4 h-4 text-amber-600 shrink-0 mt-0.5"></i>
+        <div>
+          <strong class="font-semibold">Atenção (Arquivo aberto localmente via <code>file://</code>):</strong>
+          Navegadores modernos costumam bloquear o GPS real quando o HTML é aberto com duplo clique. Se a Etapa 2 ou 3 falhar no seu notebook, use o botão <strong>"Simular Fluxo Completo"</strong> para ver todas as 5 fases funcionando!
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Caixa de Mensagem / Toast (Substitui alert()) -->
+  <div id="toastBanner" class="hidden fixed bottom-5 right-5 z-50 max-w-sm bg-slate-900 text-white px-4 py-3 rounded-2xl shadow-xl border border-slate-700 text-xs flex items-center gap-3 transition-all">
+    <i id="toastIcon" data-lucide="info" class="w-4 h-4 text-indigo-400 shrink-0"></i>
+    <span id="toastMessage" class="leading-relaxed">Mensagem</span>
+  </div>
+
+  <!-- Conteúdo Principal -->
+  <main class="max-w-7xl w-full mx-auto px-4 py-6 flex-1">
+
+    <!-- ========================================================= -->
+    <!-- ABA 1: PAINEL DE EXECUÇÃO EM 5 FASES + MAPA OPENSTREETMAP -->
+    <!-- ========================================================= -->
+    <div id="mainAppView" class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+      <!-- COLUNA ESQUERDA: BOTÕES DE AÇÃO + AS 5 FASES EM TEMPO REAL -->
+      <div class="lg:col-span-5 space-y-4">
+
+        <!-- Cartão de Controles Principais -->
+        <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm space-y-4">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-sm font-bold text-slate-900">Painel de Comando</h2>
+              <p class="text-xs text-slate-500">Clique para disparar o ciclo de 5 etapas</p>
+            </div>
+            <label class="flex items-center gap-1.5 text-[11px] font-medium text-slate-600 bg-slate-100 px-2.5 py-1.5 rounded-lg cursor-pointer select-none" title="Adiciona uma pausa didática entre cada etapa para você conseguir ler enquanto executa">
+              <input id="didacticDelayToggle" type="checkbox" checked class="rounded text-indigo-600 focus:ring-indigo-500" />
+              Modo Didático (Pausa)
+            </label>
+          </div>
+
+          <!-- Botões de Ação -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button id="btnCaptureReal" onclick="startTrackingPipeline(false)" class="col-span-1 sm:col-span-2 w-full py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] text-white font-semibold text-sm shadow-md shadow-indigo-200 transition-all flex items-center justify-center gap-2">
+              <i data-lucide="crosshair" class="w-4 h-4"></i>
+              Atualizar Localização Agora (GPS/Wi-Fi)
+            </button>
+
+            <button id="btnSimulate" onclick="startTrackingPipeline(true)" class="w-full py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-900 active:scale-[0.99] text-white font-medium text-xs transition-all flex items-center justify-center gap-1.5">
+              <i data-lucide="play-circle" class="w-3.5 h-3.5 text-emerald-400"></i>
+              Simular Fluxo (Notebook sem GPS)
+            </button>
+
+            <button id="btnWatchToggle" onclick="toggleContinuousWatch()" class="w-full py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium text-xs border border-slate-200 transition-all flex items-center justify-center gap-1.5">
+              <i id="watchIcon" data-lucide="radio" class="w-3.5 h-3.5 text-slate-500"></i>
+              <span id="watchBtnText">Rastreio Contínuo: OFF</span>
+            </button>
+          </div>
+
+          <!-- Barra de Progresso Geral das 5 Fases -->
+          <div class="space-y-1.5 pt-1">
+            <div class="flex justify-between text-[11px] font-medium">
+              <span id="pipelineStatusLabel" class="text-slate-500">Aguardando comando do usuário...</span>
+              <span id="pipelinePercentLabel" class="text-indigo-600 font-bold">0%</span>
+            </div>
+            <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+              <div id="pipelineProgressBar" class="h-full bg-indigo-600 transition-all duration-500 rounded-full" style="width: 0%"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Cartão das 5 Fases Explicadas em Tempo Real -->
+        <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm space-y-3">
+          <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div class="flex items-center gap-2">
+              <i data-lucide="layers" class="w-4 h-4 text-indigo-600"></i>
+              <h3 class="text-sm font-bold text-slate-900">As 5 Fases em Tempo Real</h3>
+            </div>
+            <span class="text-[11px] text-slate-400">Clique em uma fase para expandir</span>
+          </div>
+
+          <!-- Container onde as 5 etapas são renderizadas -->
+          <div id="stepsContainer" class="space-y-2.5">
+            <!-- Preenchido via JavaScript -->
+          </div>
+        </div>
+
+      </div>
+
+      <!-- COLUNA DIREITA: MAPA OPENSTREETMAP + TELEMETRIA + HISTÓRICO -->
+      <div class="lg:col-span-7 space-y-4">
+
+        <!-- Cartão do Mapa -->
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
+          <!-- Barra superior do Mapa com Leitura em Tempo Real -->
+          <div class="px-5 py-3.5 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-2">
+              <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
+              <span class="text-xs font-bold text-slate-800">Mapa Interativo (OpenStreetMap + Leaflet)</span>
+            </div>
+
+            <div class="flex items-center gap-2 text-[11px]">
+              <span id="coordSourceBadge" class="px-2.5 py-1 rounded-lg bg-slate-200/70 text-slate-600 font-medium">
+                Nenhum ponto capturado
+              </span>
+              <button onclick="recenterMap()" class="p-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-600 transition-colors" title="Centralizar no último ponto">
+                <i data-lucide="locate-fixed" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
+          </div>
+
+          <!-- Área do Mapa Leaflet -->
+          <div class="relative w-full h-[460px] bg-slate-100">
+            <div id="map"></div>
+
+            <!-- Overlay flutuante com os dados brutos da Etapa 4 -->
+            <div class="absolute bottom-3 left-3 right-3 z-20 bg-white/95 backdrop-blur-md rounded-xl p-3 border border-slate-200 shadow-lg grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+              <div class="p-2 rounded-lg bg-slate-50 border border-slate-100">
+                <span class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold block">Latitude</span>
+                <span id="dispLat" class="font-mono font-bold text-slate-800">--.------</span>
+              </div>
+              <div class="p-2 rounded-lg bg-slate-50 border border-slate-100">
+                <span class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold block">Longitude</span>
+                <span id="dispLng" class="font-mono font-bold text-slate-800">--.------</span>
+              </div>
+              <div class="p-2 rounded-lg bg-slate-50 border border-slate-100">
+                <span class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold block">Margem de Erro</span>
+                <span id="dispAcc" class="font-mono font-bold text-indigo-600">-- m</span>
+              </div>
+              <div class="p-2 rounded-lg bg-slate-50 border border-slate-100">
+                <span class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold block">Horário</span>
+                <span id="dispTime" class="font-mono font-bold text-slate-700">--:--:--</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Cartão de Histórico de Pontos Capturados -->
+        <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-bold text-slate-900">Registro de Coordenadas (Banco de Dados Local)</h3>
+              <p class="text-xs text-slate-500">Simula o envio das coordenadas para um servidor ou planilha</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <button onclick="exportCSV()" class="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-semibold transition-colors flex items-center gap-1.5">
+                <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                Exportar CSV
+              </button>
+              <button onclick="clearHistory()" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-rose-50 hover:text-rose-600 text-slate-600 text-xs font-medium transition-colors">
+                Limpar
+              </button>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto max-h-44 border border-slate-100 rounded-xl">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead class="bg-slate-50 text-slate-500 font-semibold border-b border-slate-200 sticky top-0">
+                <tr>
+                  <th class="py-2 px-3">#</th>
+                  <th class="py-2 px-3">Hora</th>
+                  <th class="py-2 px-3">Origem</th>
+                  <th class="py-2 px-3">Latitude</th>
+                  <th class="py-2 px-3">Longitude</th>
+                  <th class="py-2 px-3">Precisão</th>
+                </tr>
+              </thead>
+              <tbody id="historyTableBody" class="divide-y divide-slate-100 text-slate-700">
+                <tr>
+                  <td colspan="6" class="py-6 text-center text-slate-400">
+                    Nenhum registro capturado ainda. Clique em <strong>"Atualizar Localização Agora"</strong> acima.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- ========================================================= -->
+    <!-- ABA 2: GUIA TEÓRICO PARA INICIANTES                        -->
+    <!-- ========================================================= -->
+    <div id="mainTheoryView" class="hidden space-y-6 max-w-4xl mx-auto">
+
+      <!-- Explicação da API -->
+      <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-4">
+        <div class="flex items-center gap-3">
+          <div class="w-11 h-11 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+            <i data-lucide="utensils" class="w-6 h-6"></i>
+          </div>
+          <div>
+            <h2 class="text-lg font-bold text-slate-900">O que é uma API? (A Metáfora do Restaurante)</h2>
+            <p class="text-xs text-slate-500">Entenda sem termos complicados como o seu código conversa com o aparelho</p>
+          </div>
+        </div>
+
+        <p class="text-sm text-slate-600 leading-relaxed">
+          <strong>API</strong> significa <em>Application Programming Interface</em>. Imagine que você foi a um restaurante:
+        </p>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+          <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+            <span class="font-bold text-indigo-700 block">1. Você (Página Web)</span>
+            <p class="text-slate-600 leading-relaxed">É o nosso código HTML/JavaScript. Por segurança, você não pode invadir a cozinha do sistema operacional para mexer nos fios e antenas.</p>
+          </div>
+          <div class="p-4 rounded-xl bg-amber-50/60 border border-amber-200 space-y-1">
+            <span class="font-bold text-amber-800 block">2. O Garçom (A API)</span>
+            <p class="text-slate-600 leading-relaxed">É o intermediário oficial do navegador (<code>navigator.geolocation</code>). Você faz o pedido ao garçom, e ele leva até a cozinha.</p>
+          </div>
+          <div class="p-4 rounded-xl bg-emerald-50/60 border border-emerald-200 space-y-1">
+            <span class="font-bold text-emerald-800 block">3. A Cozinha (Hardware)</span>
+            <p class="text-slate-600 leading-relaxed">É o chip de GPS do celular ou a placa Wi-Fi do notebook. Ela calcula sua posição e devolve o prato pronto para o garçom entregar na sua mesa.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Por que o notebook se comporta diferente do celular? -->
+      <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-4">
+        <h2 class="text-lg font-bold text-slate-900 flex items-center gap-2">
+          <i data-lucide="laptop" class="w-5 h-5 text-indigo-600"></i>
+          Por que no Notebook às vezes não funciona ou demora?
+        </h2>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs text-slate-600">
+          <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+            <div class="font-bold text-slate-800 flex items-center gap-1.5">
+              <i data-lucide="smartphone" class="w-4 h-4 text-emerald-600"></i>
+              No Celular (GPS Real)
+            </div>
+            <p class="leading-relaxed">O celular possui uma antena física dedicada que recebe sinais diretos de satélites em órbita. Funciona mesmo sem internet e tem precisão de 3 a 10 metros.</p>
+          </div>
+          <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+            <div class="font-bold text-slate-800 flex items-center gap-1.5">
+              <i data-lucide="wifi" class="w-4 h-4 text-indigo-600"></i>
+              No Notebook (Triangulação Wi-Fi)
+            </div>
+            <p class="leading-relaxed">Notebooks quase nunca têm chip de GPS. O Windows/Mac escaneia os roteadores Wi-Fi ao redor e consulta um banco de dados online. Se o Wi-Fi estiver desligado ou a localização do Windows bloqueada, ele retorna erro.</p>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+  </main>
+
+  <!-- Script Principal da Aplicação -->
+  <script>
+    // =========================================================================
+    // 1. DEFINIÇÃO DIDÁTICA DAS 5 FASES DO PROCESSO DE RASTREAMENTO
+    // =========================================================================
+    const PIPELINE_STAGES = [
+      {
+        id: 1,
+        title: "Verificação de Suporte da API",
+        shortDesc: "Checa se o navegador possui o 'garçom' de geolocalização.",
+        codeSnippet: "if ('geolocation' in navigator)",
+        explanation: "Antes de pedir a localização, o JavaScript verifica se o navegador é moderno e possui a interface navigator.geolocation disponível. Sem essa checagem, navegadores antigos travariam com erro.",
+        status: "idle", // idle | running | success | error
+        runtimeLog: "Aguardando início..."
+      },
+      {
+        id: 2,
+        title: "Permissão de Privacidade do Usuário",
+        shortDesc: "Solicita ou valida sua autorização explícita no navegador.",
+        codeSnippet: "navigator.permissions.query({ name: 'geolocation' })",
+        explanation: "Por leis e regras de segurança da Web, nenhum site pode rastrear você escondido. O navegador exibe um pop-up perguntando 'Permitir' ou 'Bloquear'. Se já foi bloqueado antes, a execução para aqui.",
+        status: "idle",
+        runtimeLog: "Aguardando etapa anterior..."
+      },
+      {
+        id: 3,
+        title: "Consulta ao Hardware (GPS / Wi-Fi / IP)",
+        shortDesc: "Aciona os sensores físicos do aparelho para triangular sinais.",
+        codeSnippet: "navigator.geolocation.getCurrentPosition(sucesso, erro, opcoes)",
+        explanation: "O navegador pede ao sistema operacional (Android, iOS, Windows, macOS) que consulte os satélites GPS (no celular) ou os roteadores Wi-Fi vizinhos (no notebook). Essa é a fase que costuma demorar alguns segundos.",
+        status: "idle",
+        runtimeLog: "Aguardando etapa anterior..."
+      },
+      {
+        id: 4,
+        title: "Processamento de Latitude e Longitude",
+        shortDesc: "Recebe o pacote matemático com coordenadas e margem de erro.",
+        codeSnippet: "const { latitude, longitude, accuracy } = position.coords;",
+        explanation: "O hardware responde com dois números globais: Latitude (Norte/Sul) e Longitude (Leste/Oeste), além da 'accuracy' (raio de precisão em metros, indicando o tamanho da margem de erro).",
+        status: "idle",
+        runtimeLog: "Aguardando etapa anterior..."
+      },
+      {
+        id: 5,
+        title: "Renderização no Mapa OpenStreetMap",
+        shortDesc: "Traduz os números em um marcador visual e registra no histórico.",
+        codeSnippet: "L.marker([latitude, longitude]).addTo(map);",
+        explanation: "Como números brutos são difíceis de ler, a biblioteca Leaflet baixa os blocos de rua do OpenStreetMap, centraliza a câmera na sua posição e desenha o círculo translúcido de precisão.",
+        status: "idle",
+        runtimeLog: "Aguardando etapa anterior..."
+      }
+    ];
+
+    // Variáveis de Estado Global
+    let map = null;
+    let currentMarker = null;
+    let accuracyCircle = null;
+    let pathPolyline = null;
+    let capturedPoints = [];
+    let watchId = null;
+    let isRunning = false;
+    let expandedStepId = 1; // Mantém a fase 1 aberta inicialmente para leitura
+
+    // =========================================================================
+    // 2. INICIALIZAÇÃO SEGURA DE ÍCONES E MAPA
+    // =========================================================================
+    function safeRenderIcons() {
+      if (typeof lucide !== 'undefined' && lucide.createIcons) {
+        lucide.createIcons();
+      }
+    }
+
+    function showToast(message, type = 'info') {
+      const banner = document.getElementById('toastBanner');
+      const msgEl = document.getElementById('toastMessage');
+      const iconEl = document.getElementById('toastIcon');
+
+      msgEl.textContent = message;
+      banner.classList.remove('hidden');
+
+      if (type === 'error') {
+        iconEl.setAttribute('data-lucide', 'alert-circle');
+        iconEl.className = 'w-4 h-4 text-rose-400 shrink-0';
+      } else if (type === 'success') {
+        iconEl.setAttribute('data-lucide', 'check-circle-2');
+        iconEl.className = 'w-4 h-4 text-emerald-400 shrink-0';
+      } else {
+        iconEl.setAttribute('data-lucide', 'info');
+        iconEl.className = 'w-4 h-4 text-indigo-400 shrink-0';
+      }
+      safeRenderIcons();
+
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => {
+        banner.classList.add('hidden');
+      }, 4500);
+    }
+
+    function initMap() {
+      // Inicia centralizado em São Paulo (coordenada padrão neutra antes da 1ª captura)
+      const defaultCoords = [-23.55052, -46.633308];
+      map = L.map('map', { zoomControl: true }).setView(defaultCoords, 13);
+
+      // Camada gratuita do OpenStreetMap
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap contributors'
+      }).addTo(map);
+
+      // Linha de trajeto para múltiplos pontos
+      pathPolyline = L.polyline([], {
+        color: '#4f46e5',
+        weight: 4,
+        opacity: 0.75,
+        dashArray: '6, 6'
+      }).addTo(map);
+    }
+
+    function checkEnvironmentSecurity() {
+      const envBadge = document.getElementById('envBadge');
+      const fileWarn = document.getElementById('fileProtocolWarning');
+
+      if (window.location.protocol === 'file:') {
+        fileWarn.classList.remove('hidden');
+        envBadge.className = 'text-xs px-3 py-1 rounded-full font-medium bg-amber-100 text-amber-800 flex items-center gap-1.5';
+        envBadge.innerHTML = '<i data-lucide="alert-triangle" class="w-3.5 h-3.5"></i> Arquivo Local (file://)';
+      } else if (!window.isSecureContext) {
+        envBadge.className = 'text-xs px-3 py-1 rounded-full font-medium bg-rose-100 text-rose-800 flex items-center gap-1.5';
+        envBadge.innerHTML = '<i data-lucide="shield-alert" class="w-3.5 h-3.5"></i> HTTP Inseguro';
+      }
+      safeRenderIcons();
+    }
+
+    // =========================================================================
+    // 3. RENDERIZAÇÃO VISUAL DAS 5 FASES NA COLUNA ESQUERDA
+    // =========================================================================
+    function renderStepsUI() {
+      const container = document.getElementById('stepsContainer');
+      container.innerHTML = '';
+
+      PIPELINE_STAGES.forEach((stage) => {
+        const isExpanded = expandedStepId === stage.id;
+
+        // Estilos dinâmicos conforme status da fase
+        let cardBorder = 'border-slate-200 bg-white';
+        let badgeHtml = `<span class="w-6 h-6 rounded-full bg-slate-100 text-slate-600 text-xs font-bold flex items-center justify-center">${stage.id}</span>`;
+        let statusTag = `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">Pendente</span>`;
+
+        if (stage.status === 'running') {
+          cardBorder = 'border-indigo-500 bg-indigo-50/40 shadow-sm';
+          badgeHtml = `<span class="w-6 h-6 rounded-full bg-indigo-600 text-white text-xs font-bold flex items-center justify-center step-active-ring"><i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin"></i></span>`;
+          statusTag = `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 animate-pulse">Executando...</span>`;
+        } else if (stage.status === 'success') {
+          cardBorder = 'border-emerald-300 bg-emerald-50/30';
+          badgeHtml = `<span class="w-6 h-6 rounded-full bg-emerald-600 text-white text-xs font-bold flex items-center justify-center"><i data-lucide="check" class="w-3.5 h-3.5"></i></span>`;
+          statusTag = `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700">Concluída</span>`;
+        } else if (stage.status === 'error') {
+          cardBorder = 'border-rose-300 bg-rose-50/40';
+          badgeHtml = `<span class="w-6 h-6 rounded-full bg-rose-600 text-white text-xs font-bold flex items-center justify-center"><i data-lucide="x" class="w-3.5 h-3.5"></i></span>`;
+          statusTag = `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700">Falhou</span>`;
+        }
+
+        const card = document.createElement('div');
+        card.className = `rounded-xl border transition-all duration-300 overflow-hidden ${cardBorder}`;
+
+        card.innerHTML = `
+          <button type="button" onclick="toggleStepExpand(${stage.id})" class="w-full p-3.5 text-left flex items-start justify-between gap-2.5 focus:outline-none">
+            <div class="flex items-start gap-2.5">
+              <div class="mt-0.5 shrink-0">${badgeHtml}</div>
+              <div>
+                <div class="text-xs font-bold text-slate-900 leading-snug">Fase ${stage.id}: ${stage.title}</div>
+                <p class="text-[11px] text-slate-500 mt-0.5 leading-snug">${stage.shortDesc}</p>
+              </div>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              ${statusTag}
+              <i data-lucide="${isExpanded ? 'chevron-up' : 'chevron-down'}" class="w-4 h-4 text-slate-400"></i>
+            </div>
+          </button>
+
+          <!-- Detalhes Didáticos e Log em Tempo Real -->
+          <div class="${isExpanded ? 'block' : 'hidden'} px-3.5 pb-3.5 pt-1 border-t border-slate-100/80 space-y-2 text-xs">
+            <div class="p-2.5 rounded-lg bg-white/90 border border-slate-200/80 text-slate-600 leading-relaxed text-[11px]">
+              <strong class="text-slate-800 block mb-0.5">O que está acontecendo aqui?</strong>
+              ${stage.explanation}
+            </div>
+
+            <div class="bg-slate-900 text-emerald-400 px-3 py-2 rounded-lg font-mono text-[10px] overflow-x-auto">
+              ${stage.codeSnippet}
+            </div>
+
+            <div class="flex items-center gap-1.5 text-[11px] font-medium ${stage.status === 'error' ? 'text-rose-700' : stage.status === 'success' ? 'text-emerald-700' : 'text-indigo-700'}">
+              <i data-lucide="terminal" class="w-3.5 h-3.5 shrink-0"></i>
+              <span>Status ao vivo: ${stage.runtimeLog}</span>
+            </div>
+          </div>
+        `;
+
+        container.appendChild(card);
+      });
+
+      safeRenderIcons();
+    }
+
+    function toggleStepExpand(id) {
+      expandedStepId = expandedStepId === id ? null : id;
+      renderStepsUI();
+    }
+
+    function updateStage(id, status, runtimeLog, progressPercent, overallLabel) {
+      const stage = PIPELINE_STAGES.find(s => s.id === id);
+      if (stage) {
+        stage.status = status;
+        stage.runtimeLog = runtimeLog;
+      }
+      // Expande automaticamente a fase que está rodando ou falhou para o usuário ler em tempo real
+      expandedStepId = id;
+
+      if (typeof progressPercent === 'number') {
+        document.getElementById('pipelineProgressBar').style.width = `${progressPercent}%`;
+        document.getElementById('pipelinePercentLabel').textContent = `${progressPercent}%`;
+      }
+      if (overallLabel) {
+        document.getElementById('pipelineStatusLabel').textContent = overallLabel;
+      }
+
+      renderStepsUI();
+    }
+
+    function resetAllStages() {
+      PIPELINE_STAGES.forEach(s => {
+        s.status = 'idle';
+        s.runtimeLog = 'Aguardando na fila...';
+      });
+      document.getElementById('pipelineProgressBar').style.width = '0%';
+      document.getElementById('pipelinePercentLabel').textContent = '0%';
+      renderStepsUI();
+    }
+
+    // Pausa didática opcional para permitir leitura passo a passo
+    function didacticPause(ms = 850) {
+      const enabled = document.getElementById('didacticDelayToggle').checked;
+      if (!enabled) return Promise.resolve();
+      return new Promise(resolve => setTimeout(resolve, ms));
+    }
+
+    // =========================================================================
+    // 4. MOTOR DE EXECUÇÃO DAS 5 FASES (REAL OU SIMULADO)
+    // =========================================================================
+    async function startTrackingPipeline(isSimulation = false) {
+      if (isRunning) return;
+      isRunning = true;
+
+      const btnReal = document.getElementById('btnCaptureReal');
+      const btnSim = document.getElementById('btnSimulate');
+      btnReal.disabled = true;
+      btnSim.disabled = true;
+      btnReal.classList.add('opacity-60', 'cursor-not-allowed');
+      btnSim.classList.add('opacity-60', 'cursor-not-allowed');
+
+      resetAllStages();
+
+      try {
+        // ---------------------------------------------------------------------
+        // FASE 1: Verificar Suporte da API
+        // ---------------------------------------------------------------------
+        updateStage(1, 'running', 'Verificando objeto navigator.geolocation...', 15, 'Fase 1/5: Checando suporte do navegador...');
+        await didacticPause(800);
+
+        if (!isSimulation && !('geolocation' in navigator)) {
+          updateStage(1, 'error', 'Este navegador não suporta a API de Geolocalização.', 15, 'Falha na Fase 1');
+          showToast('Seu navegador não possui suporte à Geolocation API.', 'error');
+          return;
+        }
+        updateStage(1, 'success', 'API navigator.geolocation detectada e pronta!', 20, 'Fase 1 concluída!');
+
+        // ---------------------------------------------------------------------
+        // FASE 2: Verificar / Solicitar Permissão
+        // ---------------------------------------------------------------------
+        updateStage(2, 'running', 'Consultando política de privacidade do navegador...', 35, 'Fase 2/5: Validando permissão...');
+        await didacticPause(850);
+
+        if (!isSimulation && navigator.permissions && navigator.permissions.query) {
+          try {
+            const perm = await navigator.permissions.query({ name: 'geolocation' });
+            if (perm.state === 'denied') {
+              updateStage(2, 'error', 'Permissão BLOQUEADA pelo usuário nas configurações do navegador.', 35, 'Bloqueado na Fase 2');
+              showToast('Você bloqueou a localização. Clique no cadeado ao lado da URL para permitir.', 'error');
+              return;
+            } else if (perm.state === 'prompt') {
+              updateStage(2, 'running', 'Aguardando você clicar em "Permitir" no aviso do navegador...', 40, 'Aguardando sua resposta...');
+            } else {
+              updateStage(2, 'success', 'Permissão já concedida anteriormente!', 40, 'Fase 2 concluída!');
+            }
+          } catch (e) {
+            // Alguns navegadores como Safari não suportam permissions.query para geolocation
+            updateStage(2, 'success', 'Solicitação será feita diretamente ao hardware.', 40, 'Fase 2 concluída!');
+          }
+        } else {
+          updateStage(2, 'success', isSimulation ? 'Permissão simulada concedida!' : 'Pronto para solicitar acesso.', 40, 'Fase 2 concluída!');
+        }
+
+        // ---------------------------------------------------------------------
+        // FASE 3: Consultar Hardware (GPS / Wi-Fi / IP)
+        // ---------------------------------------------------------------------
+        updateStage(
+          3,
+          'running',
+          isSimulation
+            ? 'Simulando triangulação de satélites GPS e redes Wi-Fi...'
+            : 'Acionando antenas de GPS/Wi-Fi do aparelho (pode levar alguns segundos)...',
+          60,
+          'Fase 3/5: Lendo sensores físicos...'
+        );
+        await didacticPause(950);
+
+        let coordsData = null;
+
+        if (isSimulation) {
+          // Gera um ponto realista próximo ao centro de São Paulo com leve variação a cada clique
+          const baseLat = -23.55052 + (Math.random() - 0.5) * 0.015;
+          const baseLng = -46.633308 + (Math.random() - 0.5) * 0.015;
+          coordsData = {
+            latitude: baseLat,
+            longitude: baseLng,
+            accuracy: Math.floor(Math.random() * 18) + 6,
+            source: 'Simulação Didática'
+          };
+        } else {
+          // Chamada real à API nativa do navegador
+          coordsData = await getRealPositionPromise();
+        }
+
+        updateStage(2, 'success', 'Autorização confirmada pelo navegador.', 65);
+        updateStage(3, 'success', `Sinal obtido via ${coordsData.source}!`, 75, 'Fase 3 concluída!');
+
+        // ---------------------------------------------------------------------
+        // FASE 4: Processar Latitude, Longitude e Precisão
+        // ---------------------------------------------------------------------
+        updateStage(4, 'running', 'Extraindo números matemáticos e margem de erro...', 85, 'Fase 4/5: Processando coordenadas...');
+        await didacticPause(750);
+
+        const latFormatted = coordsData.latitude.toFixed(6);
+        const lngFormatted = coordsData.longitude.toFixed(6);
+        const accFormatted = Math.round(coordsData.accuracy);
+
+        updateStage(
+          4,
+          'success',
+          `Lat: ${latFormatted} | Lng: ${lngFormatted} (Erro: ±${accFormatted}m)`,
+          90,
+          'Fase 4 concluída!'
+        );
+
+        // ---------------------------------------------------------------------
+        // FASE 5: Renderizar no OpenStreetMap e Salvar no Histórico
+        // ---------------------------------------------------------------------
+        updateStage(5, 'running', 'Desenhando marcador e raio de precisão no OpenStreetMap...', 95, 'Fase 5/5: Atualizando mapa...');
+        await didacticPause(650);
+
+        applyLocationToMapAndHistory(coordsData);
+
+        updateStage(5, 'success', 'Mapa centralizado e coordenada salva no registro!', 100, 'Ciclo completo com sucesso!');
+        showToast('Localização capturada e exibida no OpenStreetMap!', 'success');
+
+      } catch (err) {
+        // Tratamento detalhado de erros comuns (especialmente em notebooks)
+        let friendlyReason = err.message || 'Erro desconhecido ao acessar sensores.';
+        if (err.code === 1) {
+          updateStage(2, 'error', 'Você negou o pedido de localização (PERMISSION_DENIED).', 35, 'Permissão Negada');
+          friendlyReason = 'Permissão negada. Libere o acesso à localização no navegador.';
+        } else if (err.code === 2) {
+          updateStage(3, 'error', 'Hardware indisponível (POSITION_UNAVAILABLE). Verifique se o Wi-Fi do notebook está ligado.', 60, 'Sensor Indisponível');
+          friendlyReason = 'Não foi possível determinar a posição. Em notebooks, ligue o Wi-Fi ou use o botão Simular Fluxo.';
+        } else if (err.code === 3) {
+          updateStage(3, 'error', 'Tempo esgotado (TIMEOUT). O chip demorou demais para responder.', 60, 'Tempo Esgotado');
+          friendlyReason = 'O aparelho demorou muito para responder. Tente novamente ou use o modo Simular.';
+        }
+        showToast(friendlyReason, 'error');
+      } finally {
+        isRunning = false;
+        btnReal.disabled = false;
+        btnSim.disabled = false;
+        btnReal.classList.remove('opacity-60', 'cursor-not-allowed');
+        btnSim.classList.remove('opacity-60', 'cursor-not-allowed');
+      }
+    }
+
+    function getRealPositionPromise() {
+      return new Promise((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(
+          (position) => {
+            resolve({
+              latitude: position.coords.latitude,
+              longitude: position.coords.longitude,
+              accuracy: position.coords.accuracy,
+              source: position.coords.accuracy < 40 ? 'GPS / Wi-Fi Alta Precisão' : 'Rede / IP Estimado'
+            });
+          },
+          (error) => {
+            reject(error);
+          },
+          {
+            enableHighAccuracy: true,
+            timeout: 15000,
+            maximumAge: 0
+          }
+        );
+      });
+    }
+
+    // =========================================================================
+    // 5. ATUALIZAÇÃO DO MAPA OPENSTREETMAP E HISTÓRICO
+    // =========================================================================
+    function applyLocationToMapAndHistory(data) {
+      const { latitude, longitude, accuracy, source } = data;
+      const now = new Date();
+      const timeStr = now.toLocaleTimeString('pt-BR');
+
+      // Atualiza painéis numéricos sobre o mapa
+      document.getElementById('dispLat').textContent = latitude.toFixed(6);
+      document.getElementById('dispLng').textContent = longitude.toFixed(6);
+      document.getElementById('dispAcc').textContent = `±${Math.round(accuracy)} m`;
+      document.getElementById('dispTime').textContent = timeStr;
+
+      const badge = document.getElementById('coordSourceBadge');
+      badge.textContent = source;
+      badge.className = 'px-2.5 py-1 rounded-lg bg-indigo-100 text-indigo-800 font-semibold';
+
+      // Atualiza ou cria o marcador no Leaflet
+      const latLng = [latitude, longitude];
+
+      if (currentMarker) {
+        currentMarker.setLatLng(latLng);
+      } else {
+        currentMarker = L.marker(latLng).addTo(map);
+      }
+
+      currentMarker.bindPopup(`
+        <div style="font-family: Inter, sans-serif; font-size: 12px;">
+          <strong>Ponto Capturado (${timeStr})</strong><br/>
+          Lat: ${latitude.toFixed(6)}<br/>
+          Lng: ${longitude.toFixed(6)}<br/>
+          Margem de erro: ±${Math.round(accuracy)}m
+        </div>
+      `).openPopup();
+
+      // Círculo translúcido mostrando o raio de erro (accuracy)
+      if (accuracyCircle) {
+        accuracyCircle.setLatLng(latLng);
+        accuracyCircle.setRadius(accuracy);
+      } else {
+        accuracyCircle = L.circle(latLng, {
+          radius: accuracy,
+          color: '#4f46e5',
+          fillColor: '#6366f1',
+          fillOpacity: 0.15,
+          weight: 1.5
+        }).addTo(map);
+      }
+
+      // Salva no array de histórico e desenha linha de trajetória
+      capturedPoints.unshift({
+        index: capturedPoints.length + 1,
+        time: timeStr,
+        source,
+        latitude,
+        longitude,
+        accuracy: Math.round(accuracy)
+      });
+
+      const allCoords = capturedPoints.map(p => [p.latitude, p.longitude]);
+      pathPolyline.setLatLngs(allCoords);
+
+      map.flyTo(latLng, 16, { duration: 1.2 });
+      renderHistoryTable();
+    }
+
+    function renderHistoryTable() {
+      const tbody = document.getElementById('historyTableBody');
+      if (capturedPoints.length === 0) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="6" class="py-6 text-center text-slate-400">
+              Nenhum registro capturado ainda. Clique em <strong>"Atualizar Localização Agora"</strong> acima.
+            </td>
+          </tr>
+        `;
+        return;
+      }
+
+      tbody.innerHTML = capturedPoints.map(pt => `
+        <tr class="hover:bg-slate-50 transition-colors">
+          <td class="py-2 px-3 font-bold text-indigo-600">#${pt.index}</td>
+          <td class="py-2 px-3 font-mono">${pt.time}</td>
+          <td class="py-2 px-3">
+            <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px] font-medium">${pt.source}</span>
+          </td>
+          <td class="py-2 px-3 font-mono">${pt.latitude.toFixed(6)}</td>
+          <td class="py-2 px-3 font-mono">${pt.longitude.toFixed(6)}</td>
+          <td class="py-2 px-3 font-mono text-slate-500">±${pt.accuracy}m</td>
+        </tr>
+      `).join('');
+    }
+
+    function recenterMap() {
+      if (capturedPoints.length > 0 && map) {
+        const last = capturedPoints[0];
+        map.flyTo([last.latitude, last.longitude], 16);
+      } else {
+        showToast('Capture pelo menos um ponto antes de centralizar.', 'info');
+      }
+    }
+
+    function clearHistory() {
+      capturedPoints = [];
+      if (pathPolyline) pathPolyline.setLatLngs([]);
+      if (currentMarker) { map.removeLayer(currentMarker); currentMarker = null; }
+      if (accuracyCircle) { map.removeLayer(accuracyCircle); accuracyCircle = null; }
+      renderHistoryTable();
+      showToast('Histórico e marcadores limpos.', 'info');
+    }
+
+    function exportCSV() {
+      if (capturedPoints.length === 0) {
+        showToast('Não há pontos capturados para exportar.', 'error');
+        return;
+      }
+
+      const headers = ['ID', 'Horario', 'Origem', 'Latitude', 'Longitude', 'Precisao_Metros'];
+      const rows = capturedPoints.map(p => [
+        p.index, p.time, `"${p.source}"`, p.latitude, p.longitude, p.accuracy
+      ].join(','));
+
+      const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows].join('\n');
+      const encodedUri = encodeURI(csvContent);
+      const link = document.createElement('a');
+      link.setAttribute('href', encodedUri);
+      link.setAttribute('download', 'rastreamento_gps_educativo.csv');
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      showToast('Arquivo CSV exportado com sucesso!', 'success');
+    }
+
+    // =========================================================================
+    // 6. RASTREAMENTO CONTÍNUO (watchPosition) E TROCA DE ABAS
+    // =========================================================================
+    function toggleContinuousWatch() {
+      const btnText = document.getElementById('watchBtnText');
+      const icon = document.getElementById('watchIcon');
+
+      if (watchId !== null) {
+        navigator.geolocation.clearWatch(watchId);
+        watchId = null;
+        btnText.textContent = 'Rastreio Contínuo: OFF';
+        icon.className = 'w-3.5 h-3.5 text-slate-500';
+        showToast('Rastreamento contínuo pausado.', 'info');
+        return;
+      }
+
+      if (!('geolocation' in navigator)) {
+        showToast('Seu navegador não suporta rastreamento contínuo.', 'error');
+        return;
+      }
+
+      btnText.textContent = 'Rastreio Contínuo: ON';
+      icon.className = 'w-3.5 h-3.5 text-emerald-600 animate-ping';
+      showToast('Modo watchPosition ativado! Movimente o dispositivo para atualizar.', 'success');
+
+      watchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          PIPELINE_STAGES.forEach(s => {
+            s.status = 'success';
+            s.runtimeLog = 'Atualizado automaticamente pelo fluxo contínuo.';
+          });
+          document.getElementById('pipelineProgressBar').style.width = '100%';
+          document.getElementById('pipelinePercentLabel').textContent = '100%';
+          document.getElementById('pipelineStatusLabel').textContent = 'Monitorando movimento em tempo real...';
+          renderStepsUI();
+
+          applyLocationToMapAndHistory({
+            latitude: pos.coords.latitude,
+            longitude: pos.coords.longitude,
+            accuracy: pos.coords.accuracy,
+            source: 'Rastreio Contínuo (watchPosition)'
+          });
+        },
+        (err) => {
+          showToast('Erro no rastreio contínuo: ' + err.message, 'error');
+          toggleContinuousWatch();
+        },
+        { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
+      );
+    }
+
+    function switchMainTab(tab) {
+      const appView = document.getElementById('mainAppView');
+      const theoryView = document.getElementById('mainTheoryView');
+      const appBtn = document.getElementById('tabAppBtn');
+      const theoryBtn = document.getElementById('tabTheoryBtn');
+
+      if (tab === 'theory') {
+        appView.classList.add('hidden');
+        theoryView.classList.remove('hidden');
+        theoryBtn.className = 'px-3.5 py-1.5 rounded-lg bg-white text-indigo-700 shadow-sm transition-all flex items-center gap-1.5';
+        appBtn.className = 'px-3.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition-all flex items-center gap-1.5';
+      } else {
+        theoryView.classList.add('hidden');
+        appView.classList.remove('hidden');
+        appBtn.className = 'px-3.5 py-1.5 rounded-lg bg-white text-indigo-700 shadow-sm transition-all flex items-center gap-1.5';
+        theoryBtn.className = 'px-3.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition-all flex items-center gap-1.5';
+
+        if (map) {
+          setTimeout(() => map.invalidateSize(), 150);
+        }
+      }
+      safeRenderIcons();
+    }
+
+    // =========================================================================
+    // 7. BOOTSTRAP DA APLICAÇÃO
+    // =========================================================================
+    window.addEventListener('DOMContentLoaded', () => {
+      checkEnvironmentSecurity();
+      initMap();
+      renderStepsUI();
+      safeRenderIcons();
+    });
+  </script>
+</body>
+</html>
