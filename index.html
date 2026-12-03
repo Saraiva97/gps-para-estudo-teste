@@ -399,12 +399,17 @@
     // Variáveis de Estado Global
     let map = null;
     let currentMarker = null;
+    let previousMarker = null; // Marcador da última localização salva
+    let historyMarkersLayer = null; // Camada com todos os pontos da rota (Casa -> Mercado -> Volta)
     let accuracyCircle = null;
     let pathPolyline = null;
     let capturedPoints = [];
     let watchId = null;
     let isRunning = false;
     let expandedStepId = 1; // Mantém a fase 1 aberta inicialmente para leitura
+
+    // Chave usada para salvar os dados na memória do navegador (localStorage)
+    const STORAGE_KEY = 'rastreador_gps_historico_v1';
 
     // =========================================================================
     // 2. INICIALIZAÇÃO SEGURA DE ÍCONES E MAPA
@@ -459,6 +464,99 @@
         opacity: 0.75,
         dashArray: '6, 6'
       }).addTo(map);
+
+      // Grupo de camadas para todos os pontos intermediários da jornada
+      historyMarkersLayer = L.layerGroup().addTo(map);
+
+      // Carrega o histórico salvo anteriormente no aparelho (se existir)
+      loadSavedHistoryFromStorage();
+    }
+
+    // Desenha todos os pontos salvos (Parada #1, #2, #3...) no mapa
+    function rebuildRouteOnMap() {
+      if (!map || !historyMarkersLayer) return;
+      historyMarkersLayer.clearLayers();
+
+      if (capturedPoints.length === 0) return;
+
+      // capturedPoints[0] é o mais recente; os demais são as paradas anteriores em ordem cronológica reversa
+      capturedPoints.forEach((pt, idx) => {
+        if (idx === 0) return; // O ponto mais recente usa o marcador azul principal
+
+    // Desenha todos os pontos salvos (3, 10, 20+ acessos) como pontos simples conectados no mapa, sem balões de texto
+    function rebuildRouteOnMap() {
+      if (!map || !historyMarkersLayer) return;
+      historyMarkersLayer.clearLayers();
+
+      if (capturedPoints.length === 0) return;
+
+      capturedPoints.forEach((pt, idx) => {
+        if (idx === 0) return; // O ponto mais recente fica destacado com o marcador azul principal
+
+        const dot = L.circleMarker([pt.latitude, pt.longitude], {
+          radius: 6,
+          color: '#ffffff',
+          fillColor: '#f59e0b',
+          fillOpacity: 0.95,
+          weight: 2
+        });
+
+        historyMarkersLayer.addLayer(dot);
+      });
+
+      const allCoords = capturedPoints.map(p => [p.latitude, p.longitude]);
+      pathPolyline.setLatLngs(allCoords);
+    }
+
+    // Carrega pontos salvos no localStorage ao abrir a página
+    function loadSavedHistoryFromStorage() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return;
+
+        const saved = JSON.parse(raw);
+        if (Array.isArray(saved) && saved.length > 0) {
+          capturedPoints = saved;
+          renderHistoryTable();
+
+          // O ponto [0] é o acesso mais recente
+          const lastSaved = capturedPoints[0];
+          const lastLatLng = [lastSaved.latitude, lastSaved.longitude];
+
+          currentMarker = L.circleMarker(lastLatLng, {
+            radius: 8,
+            color: '#ffffff',
+            fillColor: '#4f46e5',
+            fillOpacity: 1,
+            weight: 2.5
+          }).addTo(map);
+
+          rebuildRouteOnMap();
+
+          // Ajusta o zoom para enquadrar todos os pontos por onde passou
+          if (capturedPoints.length > 1) {
+            const bounds = L.latLngBounds(capturedPoints.map(p => [p.latitude, p.longitude]));
+            map.fitBounds(bounds, { padding: [40, 40] });
+          } else {
+            map.setView(lastLatLng, 15);
+          }
+
+          const badge = document.getElementById('coordSourceBadge');
+          badge.textContent = `${capturedPoints.length} ponto(s) registrado(s)`;
+          badge.className = 'px-2.5 py-1 rounded-lg bg-amber-100 text-amber-800 font-semibold';
+        }
+      } catch (e) {
+        console.warn('Não foi possível ler o histórico salvo:', e);
+      }
+    }
+
+    function saveHistoryToStorage() {
+      try {
+        // Mantém os últimos 50 pontos salvos na memória do navegador
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(capturedPoints.slice(0, 50)));
+      } catch (e) {
+        console.warn('Erro ao salvar no localStorage:', e);
+      }
     }
 
     function checkEnvironmentSecurity() {
@@ -772,23 +870,32 @@
       badge.textContent = source;
       badge.className = 'px-2.5 py-1 rounded-lg bg-indigo-100 text-indigo-800 font-semibold';
 
-      // Atualiza ou cria o marcador no Leaflet
+      // Atualiza ou cria o ponto azul do acesso atual no Leaflet
       const latLng = [latitude, longitude];
 
       if (currentMarker) {
         currentMarker.setLatLng(latLng);
       } else {
-        currentMarker = L.marker(latLng).addTo(map);
+        currentMarker = L.circleMarker(latLng, {
+          radius: 9,
+          color: '#ffffff',
+          fillColor: '#4f46e5',
+          fillOpacity: 1,
+          weight: 3
+        }).addTo(map);
       }
 
+      // Balão de texto APENAS para o ponto atual (os anteriores ficam sem texto)
+      // Você pode personalizar a frase dentro de <strong>...</strong> abaixo:
       currentMarker.bindPopup(`
-        <div style="font-family: Inter, sans-serif; font-size: 12px;">
-          <strong>sou gay e estou aqui (${timeStr})</strong><br/>
-          Lat: ${latitude.toFixed(6)}<br/>
-          Lng: ${longitude.toFixed(6)}<br/>
-          Margem de erro: ±${Math.round(accuracy)}m
+        <div style="font-family: Inter, sans-serif; font-size: 12px; line-height: 1.4;">
+          <strong style="color: #4f46e5;">📍 Você está aqui agora (${timeStr})</strong><br/>
+          <span style="color: #475569;">Lat: ${latitude.toFixed(6)} | Lng: ${longitude.toFixed(6)}</span><br/>
+          <span style="color: #64748b; font-size: 11px;">Precisão: ±${Math.round(accuracy)}m</span>
         </div>
       `).openPopup();
+
+      const nextPointNumber = capturedPoints.length + 1;
 
       // Círculo translúcido mostrando o raio de erro (accuracy)
       if (accuracyCircle) {
@@ -806,7 +913,7 @@
 
       // Salva no array de histórico e desenha linha de trajetória
       capturedPoints.unshift({
-        index: capturedPoints.length + 1,
+        index: nextPointNumber,
         time: timeStr,
         source,
         latitude,
@@ -814,8 +921,15 @@
         accuracy: Math.round(accuracy)
       });
 
-      const allCoords = capturedPoints.map(p => [p.latitude, p.longitude]);
-      pathPolyline.setLatLngs(allCoords);
+      // Persiste na memória do navegador (localStorage) e redesenha todas as paradas anteriores
+      saveHistoryToStorage();
+      rebuildRouteOnMap();
+
+      // Direciona a tela suavemente direto para o mapa (ótimo principalmente no celular)
+      const mapElement = document.getElementById('map');
+      if (mapElement) {
+        mapElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
 
       map.flyTo(latLng, 16, { duration: 1.2 });
       renderHistoryTable();
@@ -859,11 +973,14 @@
 
     function clearHistory() {
       capturedPoints = [];
+      localStorage.removeItem(STORAGE_KEY);
       if (pathPolyline) pathPolyline.setLatLngs([]);
+      if (historyMarkersLayer) historyMarkersLayer.clearLayers();
       if (currentMarker) { map.removeLayer(currentMarker); currentMarker = null; }
+      if (previousMarker) { map.removeLayer(previousMarker); previousMarker = null; }
       if (accuracyCircle) { map.removeLayer(accuracyCircle); accuracyCircle = null; }
       renderHistoryTable();
-      showToast('Histórico e marcadores limpos.', 'info');
+      showToast('Histórico, memória salva e marcadores limpos.', 'info');
     }
 
     function exportCSV() {
